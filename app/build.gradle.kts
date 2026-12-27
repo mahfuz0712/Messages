@@ -1,10 +1,23 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
-// Bump ONLY this when you release (tag the GitHub release with the same number, e.g. v1.0.1)
-val appVersionName = "1.0.0"
+// metadata.json is the single source of truth for app versioning.
+val metadata = JsonSlurper().parse(rootProject.file("metadata.json")) as Map<*, *>
+val appVersionName = metadata["version"] as? String
+    ?: error("metadata.json must contain a string version")
+val versionParts = appVersionName.split(".")
+require(versionParts.size == 3 && versionParts.all { it.matches(Regex("\\d+")) }) {
+    "metadata.json version must use MAJOR.MINOR.PATCH"
+}
+val appVersionCode = versionParts[0].toInt() * 10000 +
+    versionParts[1].toInt() * 100 + versionParts[2].toInt()
+
+fun env(name: String): String? =
+    providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.mux.phone.messages"
@@ -15,7 +28,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionName = appVersionName
-        versionCode = appVersionName.split(".").let { it[0].toInt() * 10000 + it[1].toInt() * 100 + it[2].toInt() }
+        versionCode = appVersionCode
     }
 
     // Same debug key on every CI build, so a new APK installs over the old one as an update.
@@ -32,12 +45,24 @@ android {
         }
     }
 
-    buildTypes {
-        release {
-            isMinifyEnabled = false
+    val releaseStore = env("MESSAGES_KEYSTORE_FILE")
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = file(releaseStore)
+                storePassword = env("MESSAGES_KEYSTORE_PASSWORD")
+                keyAlias = env("MESSAGES_KEY_ALIAS")
+                keyPassword = env("MESSAGES_KEY_PASSWORD")
+            }
         }
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
     lint {
         abortOnError = false
         checkReleaseBuilds = false
